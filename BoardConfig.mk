@@ -50,10 +50,13 @@ TARGET_KERNEL_SOURCE := kernel/nuu/T0801LAV2
 TARGET_FORCE_PREBUILT_KERNEL := true
 ifeq ($(TARGET_FORCE_PREBUILT_KERNEL),true)
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image.gz
-TARGET_PREBUILT_DTB := $(DEVICE_PATH)/prebuilt/dtb.img
-BOARD_MKBOOTIMG_ARGS += --dtb $(TARGET_PREBUILT_DTB)
-BOARD_INCLUDE_DTB_IN_BOOTIMG := false
-BOARD_KERNEL_SEPARATED_DTBO := false
+# Let AOSP generate $(PRODUCT_OUT)/dtb.img from prebuilt/dtb/*.dtb (it cats
+# them), which it then passes to mkbootimg as --dtb automatically. Pointing
+# --dtb straight at a source path leaves ninja with no rule for dtb.img.
+# Keep INCLUDE_DTB_IN_BOOTIMG enabled: this device's stock boot image carries
+# the dt_table blob in the header-v2 dtb field.
+BOARD_INCLUDE_DTB_IN_BOOTIMG := true
+BOARD_PREBUILT_DTBIMAGE_DIR := $(DEVICE_PATH)/prebuilt/dtb
 endif
 
 # Partitions
@@ -74,7 +77,10 @@ BOARD_NUU_DYNAMIC_PARTITIONS_SIZE := 9122611200 # TODO: Fix hardcoded value
 TARGET_BOARD_PLATFORM := mt6739
 
 # Recovery
-BOARD_INCLUDE_RECOVERY_DTBO := false
+# NOTE: must be UNSET, not 'false' - build/make/core/Makefile tests this
+# with ifdef, which is true for ANY non-empty value, so 'false' enables it
+# and demands a recovery dtbo we do not have.
+BOARD_INCLUDE_RECOVERY_DTBO :=
 TARGET_RECOVERY_PIXEL_FORMAT := BGRA_8888
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
@@ -83,12 +89,12 @@ TARGET_USERIMAGES_USE_F2FS := true
 VENDOR_SECURITY_PATCH := 2021-08-01
 
 # Verified Boot
-BOARD_AVB_ENABLE := true
-BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
-BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
-BOARD_AVB_RECOVERY_ALGORITHM := SHA256_RSA4096
-BOARD_AVB_RECOVERY_ROLLBACK_INDEX := 1
-BOARD_AVB_RECOVERY_ROLLBACK_INDEX_LOCATION := 1
+# [disabled: test-key AVB is pointless here and costs 69632 bytes of budget] BOARD_AVB_ENABLE := true
+# [disabled: test-key AVB is pointless here and costs 69632 bytes of budget] BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
+# [disabled: test-key AVB is pointless here and costs 69632 bytes of budget] BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
+# [disabled: test-key AVB is pointless here and costs 69632 bytes of budget] BOARD_AVB_RECOVERY_ALGORITHM := SHA256_RSA4096
+# [disabled: test-key AVB is pointless here and costs 69632 bytes of budget] BOARD_AVB_RECOVERY_ROLLBACK_INDEX := 1
+# [disabled: test-key AVB is pointless here and costs 69632 bytes of budget] BOARD_AVB_RECOVERY_ROLLBACK_INDEX_LOCATION := 1
 
 # Hack: prevent anti rollback
 PLATFORM_SECURITY_PATCH := 2099-12-31
@@ -97,7 +103,9 @@ PLATFORM_VERSION := 16.1.0
 
 # TWRP Configuration
 TW_THEME := portrait_hdpi
-TW_EXTRA_LANGUAGES := true
+# Dropped: CJK/Sinhala fonts alone are 4.78 MB and the image was 3.83 MiB
+# over the 24 MiB recovery partition.
+TW_EXTRA_LANGUAGES := false
 TW_SCREEN_BLANK_ON_BOOT := false
 TW_NO_SCREEN_BLANK := true
 TW_INPUT_BLACKLIST := "hbtp_vm"
@@ -112,3 +120,28 @@ TW_USE_TOOLBOX := true
 # so force a gzip ramdisk rather than lz4 to keep the image bootable on either
 # the stock prebuilt kernel or ours.
 BOARD_RAMDISK_USE_LZ4 := false
+
+# Size: the image was 903168 bytes over the 24 MiB recovery partition.
+# These remove a self-contained cluster (verified: libssl is only used by
+# libssh, which nothing uses; libncurses only by nano/bash) totalling 1.70 MB
+# raw. We keep busybox/toolbox sh + vi, so the shell is unaffected.
+TW_EXCLUDE_NANO := true
+TW_EXCLUDE_BASH := true
+
+# The generator omitted these, so TWRP had no battery %, no brightness slider
+# and no CPU temp. NOTE: this panel's backlight registers as panel0-backlight
+# on our own kernels, so verify /sys/class/leds on-device before trusting the
+# lcd-backlight path below.
+TW_CUSTOM_BATTERY_PATH  := /sys/class/power_supply/battery
+TW_CUSTOM_CPU_TEMP_PATH := /sys/devices/virtual/thermal/thermal_zone0/temp
+TW_BRIGHTNESS_PATH      := /sys/class/leds/lcd-backlight/brightness
+
+# MTP MUST be excluded on this device. The kernel has no
+# CONFIG_USB_CONFIGFS_F_MTP (verified from the stock zImage's embedded config),
+# but TWRP compiles MTP in by default (Android.mk: ifeq ($(TW_EXCLUDE_MTP),)
+# -> -DTW_HAS_MTP). TWRP then requests sys.usb.config=mtp,adb, creation of the
+# mtp.gs0 function fails, and the gadget binds to musb-hdrc with a broken
+# config -- UDC reads as bound while the host enumerates nothing. Only
+# `adb sideload` worked, because that path configures its own function and
+# ignores sys.usb.config.
+TW_EXCLUDE_MTP := true
